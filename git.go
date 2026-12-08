@@ -16,6 +16,7 @@ import (
 type Options struct {
 	Path      string
 	Since     string
+	Author    string
 	Top       int
 	StaleDays int
 	Now       time.Time
@@ -25,6 +26,7 @@ type Report struct {
 	Repo          string        `json:"repo"`
 	Branch        string        `json:"branch"`
 	Window        string        `json:"window"`
+	AuthorFilter  string        `json:"author_filter,omitempty"`
 	GeneratedAt   time.Time     `json:"generated_at"`
 	Overview      Overview      `json:"overview"`
 	Weekly        []WeekBucket  `json:"weekly"`
@@ -140,16 +142,17 @@ func Analyze(opts Options) (*Report, error) {
 	if window == "" {
 		window = "all"
 	}
+	authorFilter := strings.TrimSpace(opts.Author)
 	rep := &Report{
 		Repo: filepath.Base(repoRoot), Branch: detectBranch(repoRoot),
-		Window: window, GeneratedAt: now,
+		Window: window, AuthorFilter: authorFilter, GeneratedAt: now,
 		Weekly: []WeekBucket{}, Hotspots: []FileChurn{},
 		Contributors: []Contributor{}, StaleBranches: []StaleBranch{},
 	}
 	if _, err := runGit(repoRoot, "rev-parse", "--verify", "HEAD"); err != nil {
 		return rep, nil
 	}
-	logArgs := []string{"log", "--no-merges", "--numstat", "--format=%x1e%H%x1f%an%x1f%at"}
+	logArgs := []string{"log", "--no-merges", "--numstat", "--format=%x1e%H%x1f%an%x1f%at%x1f%ae"}
 	if !sinceTime.IsZero() {
 		logArgs = append(logArgs, "--since="+sinceTime.Format(time.RFC3339))
 	}
@@ -157,7 +160,7 @@ func Analyze(opts Options) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git log failed: %w", err)
 	}
-	parseCommits(rep, rawLog, sinceTime, now, opts.Top)
+	parseCommits(rep, rawLog, sinceTime, now, opts.Top, authorFilter)
 	if rep.StaleBranches, err = findStaleBranches(repoRoot, now, opts.StaleDays); err != nil {
 		return nil, err
 	}
@@ -175,12 +178,13 @@ func detectBranch(repoRoot string) string {
 	return "HEAD"
 }
 
-func parseCommits(rep *Report, raw string, sinceTime, now time.Time, top int) {
+func parseCommits(rep *Report, raw string, sinceTime, now time.Time, top int, authorFilter string) {
 	days := map[string]struct{}{}
 	weekCounts := map[string]int{}
 	files := map[string]*FileChurn{}
 	authors := map[string]*Contributor{}
 	var earliest time.Time
+	authorNeedle := strings.ToLower(strings.TrimSpace(authorFilter))
 
 	for _, rec := range strings.Split(raw, "\x1e") {
 		if rec = strings.TrimSpace(rec); rec == "" {
@@ -194,6 +198,15 @@ func parseCommits(rep *Report, raw string, sinceTime, now time.Time, top int) {
 		author := strings.TrimSpace(parts[1])
 		if author == "" {
 			author = "unknown"
+		}
+		email := ""
+		if len(parts) >= 4 {
+			email = strings.TrimSpace(parts[3])
+		}
+		if authorNeedle != "" &&
+			!strings.Contains(strings.ToLower(author), authorNeedle) &&
+			!strings.Contains(strings.ToLower(email), authorNeedle) {
+			continue
 		}
 		unixSec, err := strconv.ParseInt(strings.TrimSpace(parts[2]), 10, 64)
 		if err != nil {

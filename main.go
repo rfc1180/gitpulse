@@ -17,9 +17,11 @@ Usage:
 
 Flags:
   --since string       Time window: e.g. 90d, 12w, 6m, 1y, YYYY-MM-DD, or all (default "90d")
+  --author string      Filter commits by author name or email substring (case-insensitive)
   --top int            Max churn hotspots and contributors to display (default 10)
   --stale-days int     Mark local branches inactive for N+ days as stale (default 30)
-  --json               Output structured JSON report
+  --format string      Output format: text, json, or md (default "text")
+  --json               Output structured JSON report (shorthand for --format json)
   --no-color           Disable ANSI colors (also respects NO_COLOR)
   --version            Print version and exit
   -h, --help           Show this help
@@ -35,16 +37,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, usageText) }
 
 	since := fs.String("since", "90d", "")
+	author := fs.String("author", "", "")
 	top := fs.Int("top", 10, "")
 	staleDays := fs.Int("stale-days", 30, "")
+	format := fs.String("format", "text", "")
 	asJSON := fs.Bool("json", false, "")
 	noColor := fs.Bool("no-color", false, "")
 	showVersion := fs.Bool("version", false, "")
 
 	reordered := reorderArgs(args, map[string]bool{
 		"--since": true, "-since": true,
+		"--author": true, "-author": true,
 		"--top": true, "-top": true,
 		"--stale-days": true, "-stale-days": true,
+		"--format": true, "-format": true,
 	})
 	if err := fs.Parse(reordered); err != nil {
 		if err == flag.ErrHelp {
@@ -64,6 +70,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "gitpulse: --stale-days must be greater than 0")
 		return 2
 	}
+
+	outFormat, err := resolveFormat(*format, *asJSON)
+	if err != nil {
+		fmt.Fprintf(stderr, "gitpulse: %v\n", err)
+		return 2
+	}
+
 	if fs.NArg() > 1 {
 		fmt.Fprintln(stderr, "gitpulse: expected at most one repository path")
 		return 2
@@ -77,6 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	rep, err := Analyze(Options{
 		Path:      repoPath,
 		Since:     *since,
+		Author:    *author,
 		Top:       *top,
 		StaleDays: *staleDays,
 	})
@@ -85,17 +99,50 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if *asJSON {
+	switch outFormat {
+	case "json":
 		if err := RenderJSON(stdout, rep); err != nil {
 			fmt.Fprintf(stderr, "gitpulse: %v\n", err)
 			return 1
 		}
-		return 0
+	case "md":
+		RenderMarkdown(stdout, rep, *staleDays)
+	default:
+		RenderText(stdout, rep, *staleDays, shouldDisableColor(*noColor))
 	}
-
-	disableColor := *noColor || os.Getenv("NO_COLOR") != ""
-	RenderText(stdout, rep, *staleDays, disableColor)
 	return 0
+}
+
+func resolveFormat(formatFlag string, asJSON bool) (string, error) {
+	f := strings.TrimSpace(strings.ToLower(formatFlag))
+	if f == "" {
+		f = "text"
+	}
+	if f == "markdown" {
+		f = "md"
+	}
+	if asJSON {
+		if f != "text" && f != "json" {
+			return "", fmt.Errorf("cannot combine --json with --format %s", formatFlag)
+		}
+		return "json", nil
+	}
+	switch f {
+	case "text", "json", "md":
+		return f, nil
+	default:
+		return "", fmt.Errorf("unsupported --format %q (use text, json, or md)", formatFlag)
+	}
+}
+
+func shouldDisableColor(noColorFlag bool) bool {
+	if noColorFlag {
+		return true
+	}
+	if os.Getenv("NO_COLOR") != "" {
+		return true
+	}
+	return strings.EqualFold(os.Getenv("TERM"), "dumb")
 }
 
 func reorderArgs(args []string, valueFlags map[string]bool) []string {
