@@ -1,0 +1,4 @@
+gitpulse
+*.test
+*.out
+.DS_Store
