@@ -63,22 +63,28 @@ Analyze the current repository with defaults (last 90 days, top 10 hotspots/cont
 gitpulse
 ```
 
-Analyze another repository with a custom window or JSON output:
+Analyze another repository with a custom window, author filter, or Markdown/JSON output:
 
 ```bash
 gitpulse /path/to/repo --since 6m --top 15 --stale-days 45
-gitpulse --since all --json | jq '.bus_factor'
+gitpulse --author alice --since 30d
+gitpulse --format md --since 30d > report.md
+gitpulse --since all --format json | jq '.bus_factor'
 ```
+
+See [`examples/sample-report.md`](examples/sample-report.md) for a full Markdown report example ready to paste into PR descriptions or standups.
 
 ### Flags
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--since` | `90d` | Time window: `<N>d`, `<N>w`, `<N>m`, `<N>y`, `YYYY-MM-DD`, or `all` |
+| `--author` | `""` | Filter commits by author name or email substring (case-insensitive) |
 | `--top` | `10` | Maximum number of churn hotspots and contributors to show |
 | `--stale-days` | `30` | Local branches with no commits for at least N days |
-| `--json` | `false` | Emit structured JSON report to stdout |
-| `--no-color` | `false` | Disable ANSI colors (also respects `NO_COLOR`) |
+| `--format` | `text` | Output format: `text`, `json`, or `md` (`markdown`) |
+| `--json` | `false` | Emit structured JSON report to stdout (shorthand for `--format json`) |
+| `--no-color` | `false` | Disable ANSI colors (also respects `NO_COLOR` and `TERM=dumb`) |
 | `--version` | `false` | Print version and exit |
 | `-h`, `--help` | `false` | Show usage |
 
@@ -102,6 +108,11 @@ gitpulse --since all --json | jq '.bus_factor'
 
 - [patchlens](https://github.com/rfc1180/patchlens) — local & Grok-powered git diff reviewer
 - [tokencut](https://github.com/rfc1180/tokencut) — codebase LLM token-weight & context budget profiler
+
+## Contributing & Changelog
+
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and contribution guidelines.
+- See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
