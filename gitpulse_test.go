@@ -207,3 +207,216 @@ func TestCLIRunTextAndJSON(t *testing.T) {
 		t.Errorf("invalid --top exit = %d, want 2", code)
 	}
 }
+
+func TestAnalyzeAuthorFilter(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	dir := setupFixtureRepo(t, now)
+
+	// Case-insensitive name substring
+	rep, err := Analyze(Options{
+		Path:      dir,
+		Since:     "30d",
+		Author:    "ali",
+		Top:       5,
+		StaleDays: 30,
+		Now:       now,
+	})
+	if err != nil {
+		t.Fatalf("Analyze --author ali failed: %v", err)
+	}
+	if rep.AuthorFilter != "ali" {
+		t.Errorf("AuthorFilter = %q, want ali", rep.AuthorFilter)
+	}
+	if rep.Overview.TotalCommits != 3 || rep.Overview.ActiveAuthors != 1 {
+		t.Errorf("unexpected overview for alice: %+v", rep.Overview)
+	}
+	if len(rep.Hotspots) != 1 || rep.Hotspots[0].Path != "core.go" {
+		t.Errorf("unexpected hotspots for alice: %+v", rep.Hotspots)
+	}
+	if len(rep.Contributors) != 1 || rep.Contributors[0].Name != "Alice" || rep.Contributors[0].SharePct != 100.0 {
+		t.Errorf("unexpected contributors for alice: %+v", rep.Contributors)
+	}
+
+	// Email substring
+	repBob, err := Analyze(Options{
+		Path:      dir,
+		Since:     "30d",
+		Author:    "bob@example.com",
+		Top:       5,
+		StaleDays: 30,
+		Now:       now,
+	})
+	if err != nil {
+		t.Fatalf("Analyze --author email failed: %v", err)
+	}
+	if repBob.Overview.TotalCommits != 1 || len(repBob.Hotspots) != 1 || repBob.Hotspots[0].Path != "util.go" {
+		t.Errorf("unexpected report for bob email: %+v", repBob)
+	}
+
+	// Unmatched author
+	repNone, err := Analyze(Options{
+		Path:      dir,
+		Since:     "30d",
+		Author:    "nonexistent",
+		Top:       5,
+		StaleDays: 30,
+		Now:       now,
+	})
+	if err != nil {
+		t.Fatalf("Analyze --author nonexistent failed: %v", err)
+	}
+	if repNone.Overview.TotalCommits != 0 || repNone.Overview.ActiveAuthors != 0 || repNone.BusFactor != 0 {
+		t.Errorf("expected zero metrics for unmatched author, got %+v", repNone.Overview)
+	}
+}
+
+func TestRenderMarkdown(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	dir := setupFixtureRepo(t, now)
+
+	rep, err := Analyze(Options{
+		Path:      dir,
+		Since:     "30d",
+		Author:    "Alice",
+		Top:       5,
+		StaleDays: 30,
+		Now:       now,
+	})
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	var buf bytes.Buffer
+	RenderMarkdown(&buf, rep, 30)
+	md := buf.String()
+
+	for _, want := range []string{
+		"# gitpulse:",
+		"Branch: `main`",
+		"Window: `30d`",
+		"Author: `Alice`",
+		"## Overview",
+		"| Commits | **3**",
+		"## Activity",
+		"## Churn Hotspots",
+		"| `core.go` | 3 |",
+		"## Contributors (bus factor: 1)",
+		"| Alice | 3 | 100.0% |",
+		"## Stale Branches (>= 30d inactive)",
+		"| `old-feature` |",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown output missing %q:\n%s", want, md)
+		}
+	}
+
+	// Empty report renders graceful _None._ placeholders
+	emptyRep := &Report{Repo: "empty|repo", Branch: "main", Window: "90d"}
+	buf.Reset()
+	RenderMarkdown(&buf, emptyRep, 30)
+	emptyMD := buf.String()
+	if !strings.Contains(emptyMD, "# gitpulse: empty\\|repo") {
+		t.Errorf("expected escaped pipe in repo title:\n%s", emptyMD)
+	}
+	if strings.Count(emptyMD, "_None._") != 3 {
+		t.Errorf("expected 3 _None._ sections in empty markdown, got %d:\n%s", strings.Count(emptyMD, "_None._"), emptyMD)
+	}
+}
+
+func TestCLIRunAuthorFormatAndNoColor(t *testing.T) {
+	now := time.Now().UTC()
+	dir := setupFixtureRepo(t, now)
+
+	// --format md with --author
+	var out, errBuf bytes.Buffer
+	code := run([]string{dir, "--since", "30d", "--author", "alice", "--format", "md"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("md run exit %d: %s", code, errBuf.String())
+	}
+	md := out.String()
+	for _, want := range []string{"# gitpulse:", "Author: `alice`", "## Churn Hotspots", "| `core.go` | 3 |", "| Alice | 3 |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("md CLI output missing %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "Bob") {
+		t.Errorf("md CLI output should exclude Bob when filtered by alice:\n%s", md)
+	}
+
+	// --format markdown alias
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"--format", "markdown", "--since", "30d", dir}, &out, &errBuf); code != 0 {
+		t.Fatalf("markdown alias exit %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "## Overview") {
+		t.Errorf("markdown alias missing Overview section")
+	}
+
+	// --format json
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"--format", "json", "--author", "bob", "--since", "30d", dir}, &out, &errBuf); code != 0 {
+		t.Fatalf("format json exit %d: %s", code, errBuf.String())
+	}
+	var decoded Report
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+		t.Fatalf("invalid JSON output: %v", err)
+	}
+	if decoded.AuthorFilter != "bob" || decoded.Overview.TotalCommits != 1 {
+		t.Errorf("unexpected filtered JSON report: %+v", decoded)
+	}
+
+	// Invalid --format returns exit code 2
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"--format", "xml", dir}, &out, &errBuf); code != 2 {
+		t.Errorf("invalid --format exit = %d, want 2", code)
+	}
+
+	// Conflicting --json and --format md returns exit code 2
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"--json", "--format", "md", dir}, &out, &errBuf); code != 2 {
+		t.Errorf("conflicting --json --format md exit = %d, want 2", code)
+	}
+
+	// NO_COLOR disables ANSI escape codes in text mode
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("TERM", "xterm-256color")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{dir, "--since", "30d", "--author", "alice"}, &out, &errBuf); code != 0 {
+		t.Fatalf("NO_COLOR run exit %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "\033[") {
+		t.Errorf("NO_COLOR=1 output contained ANSI escape codes")
+	}
+	if !strings.Contains(out.String(), "author: alice") {
+		t.Errorf("text output missing author filter header:\n%s", out.String())
+	}
+
+	// TERM=dumb disables ANSI escape codes even when NO_COLOR is unset
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "dumb")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{dir, "--since", "30d"}, &out, &errBuf); code != 0 {
+		t.Fatalf("TERM=dumb run exit %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "\033[") {
+		t.Errorf("TERM=dumb output contained ANSI escape codes")
+	}
+
+	// Color enabled when NO_COLOR is unset and TERM is xterm-256color
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{dir, "--since", "30d"}, &out, &errBuf); code != 0 {
+		t.Fatalf("color run exit %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "\033[") {
+		t.Errorf("expected ANSI escape codes when NO_COLOR is empty and TERM=xterm-256color")
+	}
+}
