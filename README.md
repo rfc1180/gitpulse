@@ -1,5 +1,8 @@
 # gitpulse
 
+[![CI](https://github.com/rfc1180/gitpulse/actions/workflows/ci.yml/badge.svg)](https://github.com/rfc1180/gitpulse/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Instant terminal analytics for any local git repository — zero external dependencies, single binary, fast.
 
 ```text
@@ -94,6 +97,11 @@ gitpulse --since all --json | jq '.bus_factor'
 | `0` | Success (or `--help` / `--version`) |
 | `1` | Analysis error (not a git repository, git invocation failure, or I/O error) |
 | `2` | Invalid CLI flags or arguments |
+
+## Related
+
+- [patchlens](https://github.com/rfc1180/patchlens) — local & Grok-powered git diff reviewer
+- [tokencut](https://github.com/rfc1180/tokencut) — codebase LLM token-weight & context budget profiler
 
 ## License
 
